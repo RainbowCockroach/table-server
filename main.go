@@ -58,6 +58,7 @@ func run(args []string) error {
 	handler := api.New(api.Config{
 		APIKey:      cfg.apiKey,
 		MaxFileSize: cfg.maxFileSize,
+		TestFaults:  cfg.testFaults,
 	}, st, logger)
 
 	srv := &http.Server{

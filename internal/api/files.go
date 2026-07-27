@@ -67,6 +67,14 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
+	if drop, armed := s.dropAfter(r); armed && drop < rng.length {
+		if _, err := io.CopyN(w, file, drop); err != nil {
+			s.log.Warn("download interrupted", "id", f.ID, "error", err)
+			return
+		}
+		s.log.Info("test fault: dropping download connection", "id", f.ID, "after_bytes", drop)
+		abortDownload(w)
+	}
 	if _, err := io.CopyN(w, file, rng.length); err != nil {
 		// The client vanished mid-stream; the status is already committed.
 		// It resumes with Range — deletion stays gated on its ack.

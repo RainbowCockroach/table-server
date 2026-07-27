@@ -18,6 +18,8 @@ const prefix = "/api/v1"
 type Config struct {
 	APIKey      string
 	MaxFileSize int64
+	// TestFaults arms X-Test-Drop-After (DESIGN §2) — never in production.
+	TestFaults bool
 }
 
 // Server routes and serves the API.

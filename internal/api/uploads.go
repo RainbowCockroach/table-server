@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -70,7 +71,20 @@ func (s *Server) handleUploadOffset(w http.ResponseWriter, r *http.Request) {
 // handleAppendUpload streams the request body into the session at the client's
 // declared offset, finalizing when the last byte lands.
 func (s *Server) handleAppendUpload(w http.ResponseWriter, r *http.Request) {
-	f, err := s.store.Append(r.Context(), r.PathValue("id"), requestedOffset(r), r.Body)
+	body := io.Reader(r.Body)
+	drop, dropArmed := s.dropAfter(r)
+	if dropArmed {
+		body = io.LimitReader(r.Body, drop)
+	}
+
+	f, err := s.store.Append(r.Context(), r.PathValue("id"), requestedOffset(r), body)
+
+	// The abort waits for Append so the dropped bytes are committed first:
+	// HEAD must report exactly `drop` afterwards (DESIGN §2 fault injection).
+	if dropArmed {
+		s.log.Info("test fault: dropping upload connection", "id", r.PathValue("id"), "after_bytes", drop)
+		abortUpload()
+	}
 
 	var mismatch *store.OffsetMismatchError
 	var verify *store.VerifyError
