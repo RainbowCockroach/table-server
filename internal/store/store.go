@@ -47,10 +47,11 @@ var ErrNotFound = errors.New("not found")
 
 // Store is the metadata database plus the file layout it describes.
 type Store struct {
-	db    *sql.DB
-	dir   string
-	ttl   time.Duration
-	locks keyedMutex
+	db      *sql.DB
+	dir     string
+	ttl     time.Duration
+	locks   keyedMutex
+	readers readerTable
 }
 
 // Open opens (creating if needed) the database under dir and prepares the schema.
@@ -67,7 +68,13 @@ func Open(dir string, ttl time.Duration) (*Store, error) {
 			return nil, fmt.Errorf("migrate database: %w", err)
 		}
 	}
-	return &Store{db: db, dir: dir, ttl: ttl, locks: newKeyedMutex()}, nil
+	return &Store{
+		db:      db,
+		dir:     dir,
+		ttl:     ttl,
+		locks:   newKeyedMutex(),
+		readers: readerTable{entries: make(map[string]*readerEntry)},
+	}, nil
 }
 
 var schema = []string{

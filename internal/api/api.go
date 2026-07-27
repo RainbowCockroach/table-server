@@ -40,6 +40,9 @@ func New(cfg Config, st *store.Store, logger *slog.Logger) *Server {
 	mux.HandleFunc("PATCH "+prefix+"/uploads/{id}", s.handleAppendUpload)
 	mux.HandleFunc("DELETE "+prefix+"/uploads/{id}", s.handleAbortUpload)
 	mux.HandleFunc("GET "+prefix+"/files", s.handleListFiles)
+	mux.HandleFunc("GET "+prefix+"/files/{id}", s.handleDownload)
+	mux.HandleFunc("DELETE "+prefix+"/files/{id}", s.handleDeleteFile)
+	mux.HandleFunc("POST "+prefix+"/files/{id}/ack", s.handleAck)
 	// Unknown paths answer in the contract's error shape, not net/http's plain text.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")
