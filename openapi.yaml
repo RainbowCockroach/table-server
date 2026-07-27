@@ -1,0 +1,381 @@
+openapi: 3.1.0
+info:
+  title: table server API
+  version: 0.1.0
+  summary: Ephemeral personal file drop
+  description: |
+    Machine-readable contract for the table server. The narrative design —
+    lifecycle rules, live-relay semantics, and the client conformance
+    checklist — lives in the project's root DESIGN.md. This file is
+    authoritative for wire-level behavior; if implementation needs differ,
+    change the contract first.
+
+    Conventions (not repeated per operation):
+    - Every operation requires `Authorization: Bearer <key>`. Auth failure is
+      a bare `401` with no body.
+    - Errors are JSON: `{"error": "<human-readable message>"}`.
+    - The file `id` is assigned when the upload session is created and stays
+      the same for the file's entire lifecycle — the same id is used under
+      `/uploads/{id}` and `/files/{id}`.
+    - Test-only fault injection: when the server runs with TABLE_TEST_FAULTS=1,
+      the `X-Test-Drop-After` header (see the parameter definition) forces a
+      deterministic mid-transfer connection drop. With faults disabled — the
+      default, and always in production — the header is ignored.
+
+servers:
+  - url: https://files.example.com/api/v1
+    description: Replace host with your deployment. The /api/v1 prefix is fixed.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /uploads:
+    post:
+      operationId: createUpload
+      summary: Create a resumable upload session
+      description: |
+        Declares name, exact size, and SHA-256 up front (conformance rule 1).
+        The declared metadata is what makes live-relay downloads possible.
+        The TTL does NOT start here — it starts at finalize.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UploadCreate'
+      responses:
+        '201':
+          description: Session created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadCreated'
+        '400':
+          description: Invalid name, non-positive size, or malformed sha256.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '413':
+          description: Declared size exceeds TABLE_MAX_FILE_SIZE.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+  /uploads/{id}:
+    parameters:
+      - $ref: '#/components/parameters/FileId'
+    head:
+      operationId: getUploadOffset
+      summary: Committed offset, for resuming after a failure
+      description: Conformance rule 2 — clients resume from this offset, never a guessed one.
+      responses:
+        '200':
+          description: Session exists; offset in header.
+          headers:
+            Upload-Offset:
+              $ref: '#/components/headers/UploadOffset'
+        '404':
+          description: Unknown session (never existed, aborted, idle-GC'd, or already finalized).
+    patch:
+      operationId: appendUploadBytes
+      summary: Append bytes at the committed offset
+      description: |
+        Body is raw bytes appended starting at `Upload-Offset`. A whole file
+        can be sent in one PATCH; after an interruption, HEAD for the offset
+        and PATCH the remainder. When the final byte arrives the server
+        verifies total size and SHA-256 against the declared values, atomically
+        finalizes, and the TTL starts.
+      parameters:
+        - name: Upload-Offset
+          in: header
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+          description: Byte offset this request's body starts at. Must equal the server's committed offset.
+        - $ref: '#/components/parameters/TestDropAfter'
+      requestBody:
+        required: true
+        content:
+          application/offset+octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Final byte received; size and hash verified; file finalized. TTL is now running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/File'
+        '204':
+          description: Bytes appended; more expected.
+          headers:
+            Upload-Offset:
+              $ref: '#/components/headers/UploadOffset'
+        '404':
+          description: Unknown session.
+        '409':
+          description: Offset mismatch. Client must HEAD (or read the header here) and resume from the committed offset.
+          headers:
+            Upload-Offset:
+              $ref: '#/components/headers/UploadOffset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          description: |
+            Finalize failed — received bytes do not match the declared size or
+            SHA-256. The session and its bytes are destroyed; the client must
+            retry with a NEW session (conformance rule 3).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+    delete:
+      operationId: abortUpload
+      summary: Abort an upload session and discard its bytes
+      responses:
+        '204':
+          description: Aborted. Any live-relay readers of this session are terminated.
+        '404':
+          description: Unknown session.
+
+  /files:
+    get:
+      operationId: listFiles
+      summary: List files (available and still-uploading)
+      description: |
+        `uploading` entries expose live progress via `bytes_received` and have
+        `expires_at: null` (TTL hasn't started); they are downloadable
+        immediately via live relay. Files in the `deleting` state are never
+        listed.
+      responses:
+        '200':
+          description: Current files.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/File'
+
+  /files/{id}:
+    parameters:
+      - $ref: '#/components/parameters/FileId'
+    get:
+      operationId: downloadFile
+      summary: Download the file (supports Range; works during upload via live relay)
+      description: |
+        Always responds with the full declared Content-Length, even while the
+        upload is still in progress — the stream tail-follows the writer.
+        A stalled uploader eventually causes a short read (stall timeout);
+        clients recover by resuming with Range.
+      parameters:
+        - name: Range
+          in: header
+          required: false
+          schema:
+            type: string
+            example: bytes=1048576-
+          description: Standard byte range for resuming. Only ranges starting within already-committed bytes are honored.
+        - $ref: '#/components/parameters/TestDropAfter'
+      responses:
+        '200':
+          description: Full-file stream.
+          headers:
+            X-Checksum-SHA256:
+              $ref: '#/components/headers/ChecksumSha256'
+            Accept-Ranges:
+              schema:
+                type: string
+                const: bytes
+            Content-Disposition:
+              schema:
+                type: string
+              description: attachment; filename per the uploaded name.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '206':
+          description: Partial content for a Range request.
+          headers:
+            Content-Range:
+              schema:
+                type: string
+            X-Checksum-SHA256:
+              $ref: '#/components/headers/ChecksumSha256'
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Unknown id.
+        '410':
+          description: File existed but is gone or going (acked, expired, or upload aborted). New downloads are refused; in-flight streams are unaffected.
+        '416':
+          description: Range starts beyond the committed bytes (live relay) or beyond EOF.
+    delete:
+      operationId: deleteFile
+      summary: Manually delete without downloading
+      responses:
+        '204':
+          description: Deleted (bytes removed once active readers finish).
+        '404':
+          description: Unknown or already gone.
+
+  /files/{id}/ack:
+    post:
+      operationId: ackDownload
+      summary: Confirm a verified download; triggers deletion
+      description: |
+        The ONLY download-triggered deletion path. Clients call this strictly
+        after a complete local copy has been length- and hash-verified and
+        fsynced (conformance rules 6–8). Client handling: 404/410 = success
+        (another device finished first); 409 = local copy corrupt, re-download.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AckRequest'
+      parameters:
+        - $ref: '#/components/parameters/FileId'
+      responses:
+        '204':
+          description: Hash matched; file deleted (bytes removed once active readers finish).
+        '404':
+          description: Unknown or already gone. Clients treat as success.
+        '409':
+          description: Presented hash does not match the stored one; file kept.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The single shared API key. Compared in constant time server-side.
+
+  parameters:
+    FileId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    TestDropAfter:
+      name: X-Test-Drop-After
+      in: header
+      required: false
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+      description: |
+        TEST ONLY — honored solely when the server runs with
+        TABLE_TEST_FAULTS=1; ignored otherwise. On a download, the server
+        sends exactly this many body bytes (flushed) and then closes the
+        connection abruptly. On an upload PATCH, the server reads and commits
+        exactly this many request-body bytes and then closes abruptly.
+        Gives client test suites a deterministic mid-transfer failure.
+
+  headers:
+    UploadOffset:
+      description: The server's committed byte offset for this session.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    ChecksumSha256:
+      description: Lowercase hex SHA-256 of the complete file, as declared at upload.
+      schema:
+        $ref: '#/components/schemas/Sha256'
+
+  schemas:
+    Sha256:
+      type: string
+      pattern: '^[0-9a-f]{64}$'
+      description: Lowercase hex SHA-256.
+
+    UploadCreate:
+      type: object
+      required: [name, size, sha256]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Display filename. Server treats it as opaque (stored, echoed in Content-Disposition); it is never used as a storage path.
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+
+    UploadCreated:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The file id — same id for /uploads/{id} and /files/{id}.
+
+    File:
+      type: object
+      required: [id, name, size, sha256, state, bytes_received, expires_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        size:
+          type: integer
+          format: int64
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+        state:
+          type: string
+          enum: [uploading, available]
+        bytes_received:
+          type: integer
+          format: int64
+          description: Equals size once available; live upload progress while uploading.
+        uploaded_at:
+          type: [string, 'null']
+          format: date-time
+          description: Finalize time; null while uploading.
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: uploaded_at + TTL; null while uploading (TTL starts at finalize).
+
+    AckRequest:
+      type: object
+      required: [sha256]
+      properties:
+        sha256:
+          $ref: '#/components/schemas/Sha256'
+          description: The hash the CLIENT computed over its complete local copy.
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
