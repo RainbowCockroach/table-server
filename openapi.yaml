@@ -12,7 +12,9 @@ info:
 
     Conventions (not repeated per operation):
     - Every operation requires `Authorization: Bearer <key>`. Auth failure is
-      a bare `401` with no body.
+      a bare `401` with no body, and repeated failures from one source are
+      answered after a growing delay (key-guessing throttle, DESIGN §2) — a
+      client that authenticates correctly never sees it.
     - Errors are JSON: `{"error": "<human-readable message>"}`.
     - The file `id` is assigned when the upload session is created and stays
       the same for the file's entire lifecycle — the same id is used under

@@ -34,6 +34,12 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.stallTimeout != 60*time.Second {
 		t.Errorf("stallTimeout = %s, want 60s", cfg.stallTimeout)
 	}
+	if cfg.uploadIdleTimeout != time.Hour {
+		t.Errorf("uploadIdleTimeout = %s, want 1h", cfg.uploadIdleTimeout)
+	}
+	if cfg.authThrottleBase != 250*time.Millisecond || cfg.authThrottleMax != 15*time.Second {
+		t.Errorf("authThrottle = %s..%s, want 250ms..15s", cfg.authThrottleBase, cfg.authThrottleMax)
+	}
 	if cfg.testFaults {
 		t.Error("testFaults must default to off")
 	}
@@ -47,6 +53,9 @@ func TestLoadConfigFromEnv(t *testing.T) {
 	t.Setenv("TABLE_TTL", "5s")
 	t.Setenv("TABLE_SWEEP_INTERVAL", "2s")
 	t.Setenv("TABLE_STALL_TIMEOUT", "10s")
+	t.Setenv("TABLE_UPLOAD_IDLE_TIMEOUT", "90s")
+	t.Setenv("TABLE_AUTH_THROTTLE_BASE", "0s")
+	t.Setenv("TABLE_AUTH_THROTTLE_MAX", "1s")
 	t.Setenv("TABLE_TEST_FAULTS", "1")
 
 	cfg, err := loadConfig(nil)
@@ -68,6 +77,13 @@ func TestLoadConfigFromEnv(t *testing.T) {
 	}
 	if cfg.stallTimeout != 10*time.Second {
 		t.Errorf("stallTimeout = %s, want 10s", cfg.stallTimeout)
+	}
+	if cfg.uploadIdleTimeout != 90*time.Second {
+		t.Errorf("uploadIdleTimeout = %s, want 90s", cfg.uploadIdleTimeout)
+	}
+	// A zero base is the documented way to switch the 401 throttle off.
+	if cfg.authThrottleBase != 0 || cfg.authThrottleMax != time.Second {
+		t.Errorf("authThrottle = %s..%s, want 0s..1s", cfg.authThrottleBase, cfg.authThrottleMax)
 	}
 	if !cfg.testFaults {
 		t.Error("testFaults = false, want true for TABLE_TEST_FAULTS=1")
@@ -104,6 +120,10 @@ func TestLoadConfigRejectsBadInput(t *testing.T) {
 		{"zero sweep interval", map[string]string{"TABLE_API_KEY": "k", "TABLE_SWEEP_INTERVAL": "0s"}},
 		{"bad stall timeout", map[string]string{"TABLE_API_KEY": "k", "TABLE_STALL_TIMEOUT": "later"}},
 		{"zero stall timeout", map[string]string{"TABLE_API_KEY": "k", "TABLE_STALL_TIMEOUT": "0s"}},
+		{"bad upload idle timeout", map[string]string{"TABLE_API_KEY": "k", "TABLE_UPLOAD_IDLE_TIMEOUT": "eventually"}},
+		{"zero upload idle timeout", map[string]string{"TABLE_API_KEY": "k", "TABLE_UPLOAD_IDLE_TIMEOUT": "0s"}},
+		{"negative throttle base", map[string]string{"TABLE_API_KEY": "k", "TABLE_AUTH_THROTTLE_BASE": "-1s"}},
+		{"throttle max below base", map[string]string{"TABLE_API_KEY": "k", "TABLE_AUTH_THROTTLE_BASE": "5s", "TABLE_AUTH_THROTTLE_MAX": "1s"}},
 	}
 
 	for _, tc := range tests {

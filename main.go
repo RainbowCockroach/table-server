@@ -43,22 +43,28 @@ func run(args []string) error {
 		return err
 	}
 
-	st, err := store.Open(cfg.dataDir, cfg.ttl, cfg.stallTimeout)
+	st, err := store.Open(cfg.dataDir, store.Config{
+		TTL:               cfg.ttl,
+		StallTimeout:      cfg.stallTimeout,
+		UploadIdleTimeout: cfg.uploadIdleTimeout,
+	})
 	if err != nil {
 		return err
 	}
 	defer st.Close()
 
-	expired, orphans, err := st.BootSweep(context.Background())
+	swept, err := st.BootSweep(context.Background())
 	if err != nil {
 		return fmt.Errorf("boot sweep: %w", err)
 	}
-	logger.Info("boot sweep", "expired", expired, "orphans", orphans)
+	logger.Info("boot sweep", "expired", swept.Expired, "idle_sessions", swept.IdleSessions, "orphans", swept.Orphans)
 
 	handler := api.New(api.Config{
-		APIKey:      cfg.apiKey,
-		MaxFileSize: cfg.maxFileSize,
-		TestFaults:  cfg.testFaults,
+		APIKey:           cfg.apiKey,
+		MaxFileSize:      cfg.maxFileSize,
+		AuthThrottleBase: cfg.authThrottleBase,
+		AuthThrottleMax:  cfg.authThrottleMax,
+		TestFaults:       cfg.testFaults,
 	}, st, logger)
 
 	srv := &http.Server{
@@ -76,7 +82,9 @@ func run(args []string) error {
 		"ttl", cfg.ttl.String(),
 		"sweep_interval", cfg.sweepInterval.String(),
 		"stall_timeout", cfg.stallTimeout.String(),
+		"upload_idle_timeout", cfg.uploadIdleTimeout.String(),
 		"max_file_size", cfg.maxFileSize,
+		"auth_throttle", cfg.authThrottleBase.String()+".."+cfg.authThrottleMax.String(),
 		"test_faults", cfg.testFaults,
 	)
 	if cfg.testFaults {
@@ -127,11 +135,12 @@ func runSweeper(ctx context.Context, st *store.Store, interval time.Duration, lo
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			n, err := st.SweepExpired(ctx)
+			res, err := st.Sweep(ctx)
 			if err != nil && !errors.Is(err, context.Canceled) {
-				logger.Error("ttl sweep failed", "error", err)
-			} else if n > 0 {
-				logger.Info("ttl sweep removed expired files", "count", n)
+				logger.Error("sweep failed", "error", err)
+			}
+			if !res.Empty() {
+				logger.Info("sweep", "expired", res.Expired, "idle_sessions", res.IdleSessions)
 			}
 		}
 	}

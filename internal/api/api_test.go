@@ -29,7 +29,7 @@ func newTestServer(t *testing.T) *Server {
 			t.Fatal(err)
 		}
 	}
-	st, err := store.Open(dir, testTTL, testStall)
+	st, err := store.Open(dir, store.Config{TTL: testTTL, StallTimeout: testStall, UploadIdleTimeout: time.Hour})
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

@@ -11,12 +11,15 @@ import (
 // with no body — the contract is explicit about that.
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		source := throttleSource(r)
 		if !s.authorized(r) {
-			s.log.Warn("auth rejected", "remote", r.RemoteAddr, "method", r.Method, "path", r.URL.Path)
+			s.log.Warn("auth rejected", "source", source, "method", r.Method, "path", r.URL.Path)
+			s.throttle.punish(r.Context(), source)
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		s.throttle.forgive(source)
 		next.ServeHTTP(w, r)
 	})
 }

@@ -159,7 +159,7 @@ func (s *Store) finalize(ctx context.Context, f File) (File, error) {
 	now := time.Now().UTC()
 	f.State = Available
 	f.UploadedAt = now
-	f.ExpiresAt = now.Add(s.ttl)
+	f.ExpiresAt = now.Add(s.cfg.TTL)
 	_, err = s.db.ExecContext(ctx,
 		`UPDATE files SET state = ?, uploaded_at = ?, expires_at = ?, last_activity_at = ? WHERE id = ?`,
 		string(Available), f.UploadedAt.UnixNano(), f.ExpiresAt.UnixNano(), now.UnixNano(), f.ID)

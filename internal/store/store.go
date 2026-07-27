@@ -45,21 +45,30 @@ type File struct {
 // needs it in (unknown, aborted, expired, or — for sessions — already finalized).
 var ErrNotFound = errors.New("not found")
 
+// Config is the set of lifecycle durations the store enforces.
+type Config struct {
+	// TTL is how long a file lives after finalize.
+	TTL time.Duration
+	// StallTimeout is how long a live-relay reader waits for new upload bytes
+	// before its stream is cut (DESIGN §2).
+	StallTimeout time.Duration
+	// UploadIdleTimeout is how long an upload session survives without new
+	// bytes before the sweeper discards it (DESIGN §2).
+	UploadIdleTimeout time.Duration
+}
+
 // Store is the metadata database plus the file layout it describes.
 type Store struct {
 	db      *sql.DB
 	dir     string
-	ttl     time.Duration
-	stall   time.Duration
+	cfg     Config
 	locks   keyedMutex
 	readers readerTable
 	relays  relayTable
 }
 
-// Open opens (creating if needed) the database under dir and prepares the
-// schema. stallTimeout is how long a live-relay reader waits for new upload
-// bytes before its stream is cut (DESIGN §2).
-func Open(dir string, ttl, stallTimeout time.Duration) (*Store, error) {
+// Open opens (creating if needed) the database under dir and prepares the schema.
+func Open(dir string, cfg Config) (*Store, error) {
 	dsn := "file:" + filepath.Join(dir, "table.db") +
 		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
@@ -75,8 +84,7 @@ func Open(dir string, ttl, stallTimeout time.Duration) (*Store, error) {
 	return &Store{
 		db:      db,
 		dir:     dir,
-		ttl:     ttl,
-		stall:   stallTimeout,
+		cfg:     cfg,
 		locks:   newKeyedMutex(),
 		readers: readerTable{entries: make(map[string]*readerEntry)},
 		relays:  relayTable{entries: make(map[string]*relayEntry)},

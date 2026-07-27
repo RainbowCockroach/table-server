@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	testTTL   = time.Minute
-	testStall = time.Minute
+	testTTL        = time.Minute
+	testStall      = time.Minute
+	testUploadIdle = time.Hour
 )
 
 func newTestStore(t *testing.T) *Store {
@@ -28,7 +29,7 @@ func newTestStore(t *testing.T) *Store {
 			t.Fatal(err)
 		}
 	}
-	s, err := Open(dir, testTTL, testStall)
+	s, err := Open(dir, Config{TTL: testTTL, StallTimeout: testStall, UploadIdleTimeout: testUploadIdle})
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

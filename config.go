@@ -13,14 +13,17 @@ import (
 // config holds every tunable. Values come from TABLE_* environment variables;
 // flags of the same name override them.
 type config struct {
-	apiKey        string
-	dataDir       string
-	addr          string
-	maxFileSize   int64
-	ttl           time.Duration
-	sweepInterval time.Duration
-	stallTimeout  time.Duration
-	testFaults    bool
+	apiKey            string
+	dataDir           string
+	addr              string
+	maxFileSize       int64
+	ttl               time.Duration
+	sweepInterval     time.Duration
+	stallTimeout      time.Duration
+	uploadIdleTimeout time.Duration
+	authThrottleBase  time.Duration
+	authThrottleMax   time.Duration
+	testFaults        bool
 }
 
 const (
@@ -29,8 +32,11 @@ const (
 	defaultMaxFileSize = "10GiB"
 	defaultTTL         = "10m"
 	// Conformance scenario 07 waits only TTL + 20s for expiry — keep this ≤ 15s.
-	defaultSweepInterval = "15s"
-	defaultStallTimeout  = "60s"
+	defaultSweepInterval     = "15s"
+	defaultStallTimeout      = "60s"
+	defaultUploadIdleTimeout = "1h"
+	defaultAuthThrottleBase  = "250ms"
+	defaultAuthThrottleMax   = "15s"
 )
 
 // loadConfig parses args (excluding the program name) over the environment.
@@ -44,6 +50,9 @@ func loadConfig(args []string) (config, error) {
 	ttl := fs.String("ttl", env("TABLE_TTL", defaultTTL), "time from finalize to expiry, e.g. 10m (TABLE_TTL)")
 	sweep := fs.String("sweep-interval", env("TABLE_SWEEP_INTERVAL", defaultSweepInterval), "TTL sweeper cadence, e.g. 15s (TABLE_SWEEP_INTERVAL)")
 	stall := fs.String("stall-timeout", env("TABLE_STALL_TIMEOUT", defaultStallTimeout), "live-relay wait for new upload bytes before cutting the stream, e.g. 60s (TABLE_STALL_TIMEOUT)")
+	uploadIdle := fs.String("upload-idle-timeout", env("TABLE_UPLOAD_IDLE_TIMEOUT", defaultUploadIdleTimeout), "how long an upload session survives without new bytes, e.g. 1h (TABLE_UPLOAD_IDLE_TIMEOUT)")
+	throttleBase := fs.String("auth-throttle-base", env("TABLE_AUTH_THROTTLE_BASE", defaultAuthThrottleBase), "delay on a source's first failed auth, doubling per failure; 0 disables (TABLE_AUTH_THROTTLE_BASE)")
+	throttleMax := fs.String("auth-throttle-max", env("TABLE_AUTH_THROTTLE_MAX", defaultAuthThrottleMax), "cap on the failed-auth delay, e.g. 15s (TABLE_AUTH_THROTTLE_MAX)")
 	testFaults := fs.String("test-faults", env("TABLE_TEST_FAULTS", ""), "enable X-Test-Drop-After fault injection: 1/true (TABLE_TEST_FAULTS)")
 
 	if err := fs.Parse(args); err != nil {
@@ -65,26 +74,43 @@ func loadConfig(args []string) (config, error) {
 	if cfg.maxFileSize, err = parseSize(*maxSize); err != nil {
 		return config{}, fmt.Errorf("TABLE_MAX_FILE_SIZE: %w", err)
 	}
-	if cfg.ttl, err = time.ParseDuration(*ttl); err != nil {
-		return config{}, fmt.Errorf("TABLE_TTL: %w", err)
+
+	durations := []struct {
+		name     string
+		raw      string
+		dst      *time.Duration
+		zeroOkay bool
+	}{
+		{"TABLE_TTL", *ttl, &cfg.ttl, false},
+		{"TABLE_SWEEP_INTERVAL", *sweep, &cfg.sweepInterval, false},
+		{"TABLE_STALL_TIMEOUT", *stall, &cfg.stallTimeout, false},
+		{"TABLE_UPLOAD_IDLE_TIMEOUT", *uploadIdle, &cfg.uploadIdleTimeout, false},
+		// A zero base switches the 401 throttle off entirely.
+		{"TABLE_AUTH_THROTTLE_BASE", *throttleBase, &cfg.authThrottleBase, true},
+		{"TABLE_AUTH_THROTTLE_MAX", *throttleMax, &cfg.authThrottleMax, true},
 	}
-	if cfg.ttl <= 0 {
-		return config{}, fmt.Errorf("TABLE_TTL: must be positive, got %s", cfg.ttl)
+	for _, d := range durations {
+		if *d.dst, err = parseDuration(d.raw, d.zeroOkay); err != nil {
+			return config{}, fmt.Errorf("%s: %w", d.name, err)
+		}
 	}
-	if cfg.sweepInterval, err = time.ParseDuration(*sweep); err != nil {
-		return config{}, fmt.Errorf("TABLE_SWEEP_INTERVAL: %w", err)
-	}
-	if cfg.sweepInterval <= 0 {
-		return config{}, fmt.Errorf("TABLE_SWEEP_INTERVAL: must be positive, got %s", cfg.sweepInterval)
-	}
-	if cfg.stallTimeout, err = time.ParseDuration(*stall); err != nil {
-		return config{}, fmt.Errorf("TABLE_STALL_TIMEOUT: %w", err)
-	}
-	if cfg.stallTimeout <= 0 {
-		return config{}, fmt.Errorf("TABLE_STALL_TIMEOUT: must be positive, got %s", cfg.stallTimeout)
+	if cfg.authThrottleMax < cfg.authThrottleBase {
+		return config{}, fmt.Errorf("TABLE_AUTH_THROTTLE_MAX: must be at least TABLE_AUTH_THROTTLE_BASE (%s), got %s",
+			cfg.authThrottleBase, cfg.authThrottleMax)
 	}
 
 	return cfg, nil
+}
+
+func parseDuration(s string, zeroOkay bool) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, err
+	}
+	if d < 0 || (d == 0 && !zeroOkay) {
+		return 0, fmt.Errorf("must be positive, got %s", d)
+	}
+	return d, nil
 }
 
 func env(key, fallback string) string {

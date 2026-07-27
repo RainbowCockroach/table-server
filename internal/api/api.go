@@ -18,23 +18,34 @@ const prefix = "/api/v1"
 type Config struct {
 	APIKey      string
 	MaxFileSize int64
+	// AuthThrottleBase is the delay on a source's first failed authentication,
+	// doubling per consecutive failure up to AuthThrottleMax. Zero disables
+	// the throttle.
+	AuthThrottleBase time.Duration
+	AuthThrottleMax  time.Duration
 	// TestFaults arms X-Test-Drop-After (DESIGN §2) — never in production.
 	TestFaults bool
 }
 
 // Server routes and serves the API.
 type Server struct {
-	cfg     Config
-	store   *store.Store
-	log     *slog.Logger
-	handler http.Handler
+	cfg      Config
+	store    *store.Store
+	log      *slog.Logger
+	throttle *authThrottle
+	handler  http.Handler
 }
 
 func New(cfg Config, st *store.Store, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{cfg: cfg, store: st, log: logger}
+	s := &Server{
+		cfg:      cfg,
+		store:    st,
+		log:      logger,
+		throttle: newAuthThrottle(cfg.AuthThrottleBase, cfg.AuthThrottleMax),
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+prefix+"/uploads", s.handleCreateUpload)

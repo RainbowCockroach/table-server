@@ -125,7 +125,7 @@ func TestLiveDownloadStreamsWithinOnePatch(t *testing.T) {
 func TestLiveDownloadStallTimeout(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
-	s.stall = 50 * time.Millisecond
+	s.cfg.StallTimeout = 50 * time.Millisecond
 	data, sum := payload(t, 1024)
 	f := createSession(t, s, data, sum)
 

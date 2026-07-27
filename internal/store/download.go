@@ -126,7 +126,7 @@ func (d *Download) Reader(ctx context.Context, start int64) io.Reader {
 	if d.entry == nil {
 		return io.NewSectionReader(d.file, start, d.File.Size-start)
 	}
-	return &tailReader{ctx: ctx, file: d.file, entry: d.entry, pos: start, size: d.File.Size, stall: d.store.stall}
+	return &tailReader{ctx: ctx, file: d.file, entry: d.entry, pos: start, size: d.File.Size, stall: d.store.cfg.StallTimeout}
 }
 
 // Close releases everything the stream held: the file handle, the relay
