@@ -6,14 +6,35 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/RainbowCockroach/table-server/internal/store"
 )
 
-const testKey = "devkey"
+const (
+	testKey     = "devkey"
+	testMaxSize = 1 << 20
+	testTTL     = time.Minute
+)
 
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
-	return New(Config{APIKey: testKey}, slog.New(slog.DiscardHandler))
+	dir := t.TempDir()
+	for _, sub := range []string{"store", "tmp"} {
+		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := store.Open(dir, testTTL)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	return New(Config{APIKey: testKey, MaxFileSize: testMaxSize}, st, slog.New(slog.DiscardHandler))
 }
 
 // do issues a request against the server; an empty key means no header at all.
@@ -81,7 +102,7 @@ func TestAuthGatesUnknownPaths(t *testing.T) {
 	}
 }
 
-// The listing is empty until C2, but it must be a JSON array — never null.
+// An empty listing must still be a JSON array — never null.
 func TestListFilesEmpty(t *testing.T) {
 	s := newTestServer(t)
 	rec := do(t, s, http.MethodGet, prefix+"/files", testKey)

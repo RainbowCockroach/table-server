@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/RainbowCockroach/table-server/internal/api"
+	"github.com/RainbowCockroach/table-server/internal/store"
 )
 
 func main() {
@@ -42,7 +43,16 @@ func run(args []string) error {
 		return err
 	}
 
-	handler := api.New(api.Config{APIKey: cfg.apiKey}, logger)
+	st, err := store.Open(cfg.dataDir, cfg.ttl)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	handler := api.New(api.Config{
+		APIKey:      cfg.apiKey,
+		MaxFileSize: cfg.maxFileSize,
+	}, st, logger)
 
 	srv := &http.Server{
 		Addr:    cfg.addr,

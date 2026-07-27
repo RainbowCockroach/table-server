@@ -7,29 +7,38 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
+
+	"github.com/RainbowCockroach/table-server/internal/store"
 )
 
 const prefix = "/api/v1"
 
 // Config is the subset of server configuration the HTTP layer needs.
 type Config struct {
-	APIKey string
+	APIKey      string
+	MaxFileSize int64
 }
 
 // Server routes and serves the API.
 type Server struct {
 	cfg     Config
+	store   *store.Store
 	log     *slog.Logger
 	handler http.Handler
 }
 
-func New(cfg Config, logger *slog.Logger) *Server {
+func New(cfg Config, st *store.Store, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{cfg: cfg, log: logger}
+	s := &Server{cfg: cfg, store: st, log: logger}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+prefix+"/uploads", s.handleCreateUpload)
+	mux.HandleFunc("HEAD "+prefix+"/uploads/{id}", s.handleUploadOffset)
+	mux.HandleFunc("PATCH "+prefix+"/uploads/{id}", s.handleAppendUpload)
+	mux.HandleFunc("DELETE "+prefix+"/uploads/{id}", s.handleAbortUpload)
 	mux.HandleFunc("GET "+prefix+"/files", s.handleListFiles)
 	// Unknown paths answer in the contract's error shape, not net/http's plain text.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -47,9 +56,20 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleListFiles lists available and uploading files; deleting ones are never
-// listed. Empty until the store exists, but always an array, never null.
+// listed. Always an array, never null.
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, []fileView{})
+	files, err := s.store.List(r.Context())
+	if err != nil {
+		s.log.Error("list files", "error", err)
+		writeError(w, http.StatusInternalServerError, "could not list files")
+		return
+	}
+
+	views := make([]fileView, 0, len(files))
+	for _, f := range files {
+		views = append(views, newFileView(f))
+	}
+	writeJSON(w, http.StatusOK, views)
 }
 
 // fileView is the File schema from openapi.yaml.
@@ -62,6 +82,29 @@ type fileView struct {
 	BytesReceived int64   `json:"bytes_received"`
 	UploadedAt    *string `json:"uploaded_at"`
 	ExpiresAt     *string `json:"expires_at"`
+}
+
+func newFileView(f store.File) fileView {
+	return fileView{
+		ID:            f.ID,
+		Name:          f.Name,
+		Size:          f.Size,
+		SHA256:        f.SHA256,
+		State:         string(f.State),
+		BytesReceived: f.BytesReceived,
+		UploadedAt:    timestamp(f.UploadedAt),
+		ExpiresAt:     timestamp(f.ExpiresAt),
+	}
+}
+
+// timestamp renders a time as RFC 3339, or null while the upload is unfinished
+// — an uploading file has no finalize time and no TTL yet.
+func timestamp(t time.Time) *string {
+	if t.IsZero() {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339Nano)
+	return &s
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
