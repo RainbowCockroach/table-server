@@ -11,7 +11,7 @@ The spec wins over improvisation. If code and spec disagree, stop and reconcile 
 ## Implementation workflow
 
 - `PROGRESS.md` is the plan of record. Work exactly one checkpoint per session, in order.
-- A checkpoint is finished when its listed tests/scenarios pass locally. Then: update `PROGRESS.md` (status + a dated log line), stage everything with `git add -A`, and **stop** — summarize what changed and wait for review.
+- A checkpoint is finished when its listed tests/scenarios pass locally **and** the comment sweep (see Code cleanliness) is done. Then: update `PROGRESS.md` (status + a dated log line), stage everything with `git add -A`, and **stop** — summarize what changed and wait for review.
 - **Never `git commit`, never `git push`.** The user reviews the staged diff and commits.
 - Do not start the next checkpoint in the same session unless the user says to continue.
 - Blocked, or the code wants to deviate from the spec? Stop and ask; if agreed, change the spec first.
