@@ -21,7 +21,10 @@ BOGUS_SHA=$(printf '0%.0s' {1..64})  # valid format, matches nothing
 # api METHOD PATH [curl args...]
 # Prints the response body; sets $STATUS; headers land in $WORK/last_headers.
 api() {
-  local method=$1 path=$2 mflag=(-X "$method"); shift 2
+  local method=$1 path=$2; shift 2
+  # Separate statement: `local` expands all of its arguments before performing
+  # any assignment, so a same-line `mflag=(-X "$method")` sees $method unset.
+  local mflag=(-X "$method")
   [ "$method" = HEAD ] && mflag=(--head)
   STATUS=$(curl -sS -o "$WORK/last_body" -D "$WORK/last_headers" -w '%{http_code}' \
     "${mflag[@]}" -H "Authorization: Bearer $API_KEY" "$BASE_URL$path" "$@")

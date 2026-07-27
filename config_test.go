@@ -1,0 +1,147 @@
+package main
+
+import (
+	"testing"
+	"time"
+)
+
+func TestLoadConfigDefaults(t *testing.T) {
+	t.Setenv("TABLE_API_KEY", "devkey")
+
+	cfg, err := loadConfig(nil)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+
+	if cfg.apiKey != "devkey" {
+		t.Errorf("apiKey = %q, want devkey", cfg.apiKey)
+	}
+	if cfg.dataDir != defaultDataDir {
+		t.Errorf("dataDir = %q, want %q", cfg.dataDir, defaultDataDir)
+	}
+	if cfg.addr != defaultAddr {
+		t.Errorf("addr = %q, want %q", cfg.addr, defaultAddr)
+	}
+	if cfg.maxFileSize != 10<<30 {
+		t.Errorf("maxFileSize = %d, want %d", cfg.maxFileSize, int64(10)<<30)
+	}
+	if cfg.ttl != 10*time.Minute {
+		t.Errorf("ttl = %s, want 10m", cfg.ttl)
+	}
+	if cfg.testFaults {
+		t.Error("testFaults must default to off")
+	}
+}
+
+func TestLoadConfigFromEnv(t *testing.T) {
+	t.Setenv("TABLE_API_KEY", "envkey")
+	t.Setenv("TABLE_DATA_DIR", "/data/table")
+	t.Setenv("TABLE_ADDR", "0.0.0.0:9000")
+	t.Setenv("TABLE_MAX_FILE_SIZE", "512MiB")
+	t.Setenv("TABLE_TTL", "5s")
+	t.Setenv("TABLE_TEST_FAULTS", "1")
+
+	cfg, err := loadConfig(nil)
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+
+	if cfg.dataDir != "/data/table" || cfg.addr != "0.0.0.0:9000" {
+		t.Errorf("dataDir/addr = %q/%q", cfg.dataDir, cfg.addr)
+	}
+	if cfg.maxFileSize != 512<<20 {
+		t.Errorf("maxFileSize = %d, want %d", cfg.maxFileSize, int64(512)<<20)
+	}
+	if cfg.ttl != 5*time.Second {
+		t.Errorf("ttl = %s, want 5s", cfg.ttl)
+	}
+	if !cfg.testFaults {
+		t.Error("testFaults = false, want true for TABLE_TEST_FAULTS=1")
+	}
+}
+
+func TestFlagsOverrideEnv(t *testing.T) {
+	t.Setenv("TABLE_API_KEY", "envkey")
+	t.Setenv("TABLE_TTL", "5s")
+
+	cfg, err := loadConfig([]string{"-api-key", "flagkey", "-ttl", "30s"})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	if cfg.apiKey != "flagkey" {
+		t.Errorf("apiKey = %q, want flagkey", cfg.apiKey)
+	}
+	if cfg.ttl != 30*time.Second {
+		t.Errorf("ttl = %s, want 30s", cfg.ttl)
+	}
+}
+
+func TestLoadConfigRejectsBadInput(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+	}{
+		{"missing api key", map[string]string{"TABLE_API_KEY": ""}},
+		{"bad size", map[string]string{"TABLE_API_KEY": "k", "TABLE_MAX_FILE_SIZE": "lots"}},
+		{"zero size", map[string]string{"TABLE_API_KEY": "k", "TABLE_MAX_FILE_SIZE": "0"}},
+		{"bad ttl", map[string]string{"TABLE_API_KEY": "k", "TABLE_TTL": "soon"}},
+		{"zero ttl", map[string]string{"TABLE_API_KEY": "k", "TABLE_TTL": "0s"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if _, err := loadConfig(nil); err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+		})
+	}
+}
+
+// Fault injection must stay off unless explicitly switched on.
+func TestParseBool(t *testing.T) {
+	on := []string{"1", "true", "TRUE", "yes", "on", " 1 "}
+	off := []string{"", "0", "false", "no", "off", "maybe"}
+
+	for _, s := range on {
+		if !parseBool(s) {
+			t.Errorf("parseBool(%q) = false, want true", s)
+		}
+	}
+	for _, s := range off {
+		if parseBool(s) {
+			t.Errorf("parseBool(%q) = true, want false", s)
+		}
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	ok := map[string]int64{
+		"1":      1,
+		"1024":   1024,
+		"10B":    10,
+		"4KiB":   4 << 10,
+		"512MiB": 512 << 20,
+		"10GiB":  10 << 30,
+		"2gb":    2e9,
+		"3M":     3 << 20,
+	}
+	for in, want := range ok {
+		got, err := parseSize(in)
+		if err != nil {
+			t.Errorf("parseSize(%q): %v", in, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("parseSize(%q) = %d, want %d", in, got, want)
+		}
+	}
+
+	for _, in := range []string{"", "  ", "-1", "0", "abc", "1.5GiB", "GiB", "9223372036854775807GiB"} {
+		if got, err := parseSize(in); err == nil {
+			t.Errorf("parseSize(%q) = %d, want an error", in, got)
+		}
+	}
+}

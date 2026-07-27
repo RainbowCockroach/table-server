@@ -16,6 +16,14 @@ The spec wins over improvisation. If code and spec disagree, stop and reconcile 
 - Do not start the next checkpoint in the same session unless the user says to continue.
 - Blocked, or the code wants to deviate from the spec? Stop and ask; if agreed, change the spec first.
 
+## Code cleanliness
+
+- A comment must say something the code cannot: a spec constraint (cite it — "conformance rule 8", "DESIGN §2 live relay"), a non-obvious why, or an invariant warning. If it narrates what the next line does, restates a name, or justifies the change to a reviewer ("this ensures…", "now correctly…"), it doesn't belong in the code.
+- If a block needs a comment to explain *what* it does, extract it into a well-named function instead.
+- Go doc conventions: one-line doc comments on exported identifiers; nothing on unexported ones unless the behavior is genuinely subtle.
+- No commented-out code, no section banners, no TODOs that don't name a concrete follow-up (ideally a `PROGRESS.md` checkpoint).
+- **After-done sweep**: before `git add`, re-read the full diff once looking only at comments; delete every one whose removal loses no information. This sweep is part of finishing a checkpoint, same as the tests.
+
 ## Constraints
 
 - Go, single static binary. SQLite via `modernc.org/sqlite` (pure Go — no cgo).
