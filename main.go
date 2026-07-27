@@ -49,6 +49,12 @@ func run(args []string) error {
 	}
 	defer st.Close()
 
+	expired, orphans, err := st.BootSweep(context.Background())
+	if err != nil {
+		return fmt.Errorf("boot sweep: %w", err)
+	}
+	logger.Info("boot sweep", "expired", expired, "orphans", orphans)
+
 	handler := api.New(api.Config{
 		APIKey:      cfg.apiKey,
 		MaxFileSize: cfg.maxFileSize,
@@ -67,6 +73,7 @@ func run(args []string) error {
 		"addr", cfg.addr,
 		"data_dir", cfg.dataDir,
 		"ttl", cfg.ttl.String(),
+		"sweep_interval", cfg.sweepInterval.String(),
 		"max_file_size", cfg.maxFileSize,
 		"test_faults", cfg.testFaults,
 	)
@@ -76,6 +83,15 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	sweepDone := make(chan struct{})
+	go func() {
+		defer close(sweepDone)
+		runSweeper(ctx, st, cfg.sweepInterval, logger)
+	}()
+	// The listener-error return path never cancels ctx, so stop explicitly
+	// before waiting; the deferred st.Close must not run mid-sweep.
+	defer func() { stop(); <-sweepDone }()
 
 	errCh := make(chan error, 1)
 	go func() {
@@ -99,6 +115,24 @@ func run(args []string) error {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	return <-errCh
+}
+
+func runSweeper(ctx context.Context, st *store.Store, interval time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n, err := st.SweepExpired(ctx)
+			if err != nil && !errors.Is(err, context.Canceled) {
+				logger.Error("ttl sweep failed", "error", err)
+			} else if n > 0 {
+				logger.Info("ttl sweep removed expired files", "count", n)
+			}
+		}
+	}
 }
 
 // prepareDataDir creates the layout from DESIGN §2: store/ for finalized

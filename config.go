@@ -13,12 +13,13 @@ import (
 // config holds every tunable. Values come from TABLE_* environment variables;
 // flags of the same name override them.
 type config struct {
-	apiKey      string
-	dataDir     string
-	addr        string
-	maxFileSize int64
-	ttl         time.Duration
-	testFaults  bool
+	apiKey        string
+	dataDir       string
+	addr          string
+	maxFileSize   int64
+	ttl           time.Duration
+	sweepInterval time.Duration
+	testFaults    bool
 }
 
 const (
@@ -26,6 +27,8 @@ const (
 	defaultAddr        = "127.0.0.1:8080"
 	defaultMaxFileSize = "10GiB"
 	defaultTTL         = "10m"
+	// Conformance scenario 07 waits only TTL + 20s for expiry — keep this ≤ 15s.
+	defaultSweepInterval = "15s"
 )
 
 // loadConfig parses args (excluding the program name) over the environment.
@@ -37,6 +40,7 @@ func loadConfig(args []string) (config, error) {
 	addr := fs.String("addr", env("TABLE_ADDR", defaultAddr), "listen address (TABLE_ADDR)")
 	maxSize := fs.String("max-file-size", env("TABLE_MAX_FILE_SIZE", defaultMaxFileSize), "max declared upload size, e.g. 10GiB (TABLE_MAX_FILE_SIZE)")
 	ttl := fs.String("ttl", env("TABLE_TTL", defaultTTL), "time from finalize to expiry, e.g. 10m (TABLE_TTL)")
+	sweep := fs.String("sweep-interval", env("TABLE_SWEEP_INTERVAL", defaultSweepInterval), "TTL sweeper cadence, e.g. 15s (TABLE_SWEEP_INTERVAL)")
 	testFaults := fs.String("test-faults", env("TABLE_TEST_FAULTS", ""), "enable X-Test-Drop-After fault injection: 1/true (TABLE_TEST_FAULTS)")
 
 	if err := fs.Parse(args); err != nil {
@@ -63,6 +67,12 @@ func loadConfig(args []string) (config, error) {
 	}
 	if cfg.ttl <= 0 {
 		return config{}, fmt.Errorf("TABLE_TTL: must be positive, got %s", cfg.ttl)
+	}
+	if cfg.sweepInterval, err = time.ParseDuration(*sweep); err != nil {
+		return config{}, fmt.Errorf("TABLE_SWEEP_INTERVAL: %w", err)
+	}
+	if cfg.sweepInterval <= 0 {
+		return config{}, fmt.Errorf("TABLE_SWEEP_INTERVAL: must be positive, got %s", cfg.sweepInterval)
 	}
 
 	return cfg, nil

@@ -28,6 +28,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.ttl != 10*time.Minute {
 		t.Errorf("ttl = %s, want 10m", cfg.ttl)
 	}
+	if cfg.sweepInterval != 15*time.Second {
+		t.Errorf("sweepInterval = %s, want 15s", cfg.sweepInterval)
+	}
 	if cfg.testFaults {
 		t.Error("testFaults must default to off")
 	}
@@ -39,6 +42,7 @@ func TestLoadConfigFromEnv(t *testing.T) {
 	t.Setenv("TABLE_ADDR", "0.0.0.0:9000")
 	t.Setenv("TABLE_MAX_FILE_SIZE", "512MiB")
 	t.Setenv("TABLE_TTL", "5s")
+	t.Setenv("TABLE_SWEEP_INTERVAL", "2s")
 	t.Setenv("TABLE_TEST_FAULTS", "1")
 
 	cfg, err := loadConfig(nil)
@@ -54,6 +58,9 @@ func TestLoadConfigFromEnv(t *testing.T) {
 	}
 	if cfg.ttl != 5*time.Second {
 		t.Errorf("ttl = %s, want 5s", cfg.ttl)
+	}
+	if cfg.sweepInterval != 2*time.Second {
+		t.Errorf("sweepInterval = %s, want 2s", cfg.sweepInterval)
 	}
 	if !cfg.testFaults {
 		t.Error("testFaults = false, want true for TABLE_TEST_FAULTS=1")
@@ -86,6 +93,8 @@ func TestLoadConfigRejectsBadInput(t *testing.T) {
 		{"zero size", map[string]string{"TABLE_API_KEY": "k", "TABLE_MAX_FILE_SIZE": "0"}},
 		{"bad ttl", map[string]string{"TABLE_API_KEY": "k", "TABLE_TTL": "soon"}},
 		{"zero ttl", map[string]string{"TABLE_API_KEY": "k", "TABLE_TTL": "0s"}},
+		{"bad sweep interval", map[string]string{"TABLE_API_KEY": "k", "TABLE_SWEEP_INTERVAL": "often"}},
+		{"zero sweep interval", map[string]string{"TABLE_API_KEY": "k", "TABLE_SWEEP_INTERVAL": "0s"}},
 	}
 
 	for _, tc := range tests {
