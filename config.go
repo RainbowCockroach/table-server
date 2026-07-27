@@ -19,6 +19,7 @@ type config struct {
 	maxFileSize   int64
 	ttl           time.Duration
 	sweepInterval time.Duration
+	stallTimeout  time.Duration
 	testFaults    bool
 }
 
@@ -29,6 +30,7 @@ const (
 	defaultTTL         = "10m"
 	// Conformance scenario 07 waits only TTL + 20s for expiry — keep this ≤ 15s.
 	defaultSweepInterval = "15s"
+	defaultStallTimeout  = "60s"
 )
 
 // loadConfig parses args (excluding the program name) over the environment.
@@ -41,6 +43,7 @@ func loadConfig(args []string) (config, error) {
 	maxSize := fs.String("max-file-size", env("TABLE_MAX_FILE_SIZE", defaultMaxFileSize), "max declared upload size, e.g. 10GiB (TABLE_MAX_FILE_SIZE)")
 	ttl := fs.String("ttl", env("TABLE_TTL", defaultTTL), "time from finalize to expiry, e.g. 10m (TABLE_TTL)")
 	sweep := fs.String("sweep-interval", env("TABLE_SWEEP_INTERVAL", defaultSweepInterval), "TTL sweeper cadence, e.g. 15s (TABLE_SWEEP_INTERVAL)")
+	stall := fs.String("stall-timeout", env("TABLE_STALL_TIMEOUT", defaultStallTimeout), "live-relay wait for new upload bytes before cutting the stream, e.g. 60s (TABLE_STALL_TIMEOUT)")
 	testFaults := fs.String("test-faults", env("TABLE_TEST_FAULTS", ""), "enable X-Test-Drop-After fault injection: 1/true (TABLE_TEST_FAULTS)")
 
 	if err := fs.Parse(args); err != nil {
@@ -73,6 +76,12 @@ func loadConfig(args []string) (config, error) {
 	}
 	if cfg.sweepInterval <= 0 {
 		return config{}, fmt.Errorf("TABLE_SWEEP_INTERVAL: must be positive, got %s", cfg.sweepInterval)
+	}
+	if cfg.stallTimeout, err = time.ParseDuration(*stall); err != nil {
+		return config{}, fmt.Errorf("TABLE_STALL_TIMEOUT: %w", err)
+	}
+	if cfg.stallTimeout <= 0 {
+		return config{}, fmt.Errorf("TABLE_STALL_TIMEOUT: must be positive, got %s", cfg.stallTimeout)
 	}
 
 	return cfg, nil

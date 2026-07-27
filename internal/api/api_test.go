@@ -18,6 +18,7 @@ const (
 	testKey     = "devkey"
 	testMaxSize = 1 << 20
 	testTTL     = time.Minute
+	testStall   = time.Minute
 )
 
 func newTestServer(t *testing.T) *Server {
@@ -28,7 +29,7 @@ func newTestServer(t *testing.T) *Server {
 			t.Fatal(err)
 		}
 	}
-	st, err := store.Open(dir, testTTL)
+	st, err := store.Open(dir, testTTL, testStall)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}

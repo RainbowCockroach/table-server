@@ -86,7 +86,8 @@ func (s *Store) commitBytes(f File, body io.Reader) (written int64, excess bool,
 	}
 
 	remaining := f.Size - f.BytesReceived
-	written, copyErr := io.Copy(file, io.LimitReader(body, remaining))
+	relayed := &relayedWriter{file: file, relays: &s.relays, id: f.ID, off: f.BytesReceived}
+	written, copyErr := io.Copy(relayed, io.LimitReader(body, remaining))
 	if syncErr := file.Sync(); syncErr != nil && copyErr == nil {
 		copyErr = fmt.Errorf("sync session file: %w", syncErr)
 	}
@@ -105,10 +106,34 @@ func hasMoreBytes(r io.Reader) bool {
 	return n > 0
 }
 
+// relayedWriter publishes every chunk to live-relay followers the moment it is
+// in the file, so a mid-upload download streams at the writer's pace instead
+// of waiting out a whole PATCH (DESIGN §2 live relay).
+type relayedWriter struct {
+	file   *os.File
+	relays *relayTable
+	id     string
+	off    int64
+}
+
+func (w *relayedWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	w.off += int64(n)
+	if n > 0 {
+		w.relays.advance(w.id, w.off)
+	}
+	return n, err
+}
+
 func (s *Store) commitOffset(ctx context.Context, id string, offset int64) error {
 	_, err := s.db.ExecContext(ctx,
 		`UPDATE files SET bytes_received = ?, last_activity_at = ? WHERE id = ?`,
 		offset, time.Now().UnixNano(), id)
+	if err == nil {
+		// Covers chunks written before a follower appeared: the follower's
+		// row-read and the per-chunk advances both merge monotonically.
+		s.relays.advance(id, offset)
+	}
 	return err
 }
 
@@ -141,6 +166,7 @@ func (s *Store) finalize(ctx context.Context, f File) (File, error) {
 	if err != nil {
 		return File{}, fmt.Errorf("record finalize: %w", err)
 	}
+	s.relays.finish(f.ID)
 	return f, nil
 }
 

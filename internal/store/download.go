@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"sync"
 )
@@ -25,28 +26,117 @@ type readerEntry struct {
 	deleting bool
 }
 
-// OpenDownload registers a reader on a finalized file and returns its metadata,
-// an open handle on its bytes, and a release the caller must run when the
-// stream ends. The reader is registered before the row lookup and the handle is
-// opened before serving, so a concurrent delete can never unlink bytes this
-// download still needs.
-func (s *Store) OpenDownload(ctx context.Context, id string) (File, *os.File, func() error, error) {
+// Download is one download stream: a metadata snapshot, an open handle on the
+// bytes, and — while the upload is still running — the relay entry the stream
+// tail-follows.
+type Download struct {
+	File File
+
+	store   *Store
+	file    *os.File
+	entry   *relayEntry // non-nil while tail-following an open upload session
+	release func() error
+}
+
+// OpenDownload registers a reader on a file in either state and returns its
+// stream handle. The reader is registered before the row lookup and the file
+// handle is opened before serving, so a concurrent delete can never unlink
+// bytes this download still needs. A still-uploading file is served as a live
+// relay (DESIGN §2).
+func (s *Store) OpenDownload(ctx context.Context, id string) (*Download, error) {
 	release, err := s.acquireReader(id)
 	if err != nil {
-		return File{}, nil, nil, err
+		return nil, err
 	}
+	d, err := s.openDownload(ctx, id)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	d.release = release
+	return d, nil
+}
 
-	f, err := s.queryOne(ctx, `WHERE id = ? AND state = ?`, id, string(Available))
-	if err != nil {
-		release()
-		return File{}, nil, nil, err
+func (s *Store) openDownload(ctx context.Context, id string) (*Download, error) {
+	for {
+		f, err := s.queryOne(ctx, `WHERE id = ?`, id)
+		if err != nil {
+			if errors.Is(err, ErrNotFound) && s.abortedRelay(id) {
+				return nil, ErrGone
+			}
+			return nil, err
+		}
+		if f.State == Available {
+			file, err := os.Open(s.storePath(id))
+			if err != nil {
+				return nil, err
+			}
+			return &Download{File: f, store: s, file: file}, nil
+		}
+
+		// Follow before opening, so a destroy or finalize that lands between
+		// the two is guaranteed to signal this entry.
+		entry := s.relays.follow(id)
+		file, err := os.Open(s.tmpPath(id))
+		if err == nil {
+			entry.advance(f.BytesReceived)
+			return &Download{File: f, store: s, file: file, entry: entry}, nil
+		}
+		s.relays.unfollow(id)
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		// The session ended between the row lookup and the open — a finalize
+		// moved the bytes into store/, an abort destroyed them. Look again.
 	}
-	file, err := os.Open(s.storePath(id))
-	if err != nil {
-		release()
-		return File{}, nil, nil, err
+}
+
+// abortedRelay reports whether id is an aborted session still draining
+// followers — the window where a new download is 410, not 404.
+func (s *Store) abortedRelay(id string) bool {
+	e := s.relays.get(id)
+	if e == nil {
+		return false
 	}
-	return f, file, release, nil
+	_, _, aborted, _ := e.status()
+	return aborted
+}
+
+// Live reports whether the stream tail-follows a still-running upload.
+func (d *Download) Live() bool { return d.entry != nil }
+
+// Committed is the byte frontier a range may start within: the full size once
+// finalized, the relayed frontier while uploading. Ranges starting at or past
+// it are 416 (contract; DESIGN §2 failure semantics).
+func (d *Download) Committed() int64 {
+	if d.entry == nil {
+		return d.File.Size
+	}
+	committed, finalized, _, _ := d.entry.status()
+	if finalized {
+		return d.File.Size
+	}
+	return committed
+}
+
+// Reader returns the byte stream from offset start to the declared size. A
+// live stream waits at the committed frontier instead of returning EOF, and
+// ends early only on abort, stall timeout, or ctx cancellation.
+func (d *Download) Reader(ctx context.Context, start int64) io.Reader {
+	if d.entry == nil {
+		return io.NewSectionReader(d.file, start, d.File.Size-start)
+	}
+	return &tailReader{ctx: ctx, file: d.file, entry: d.entry, pos: start, size: d.File.Size, stall: d.store.stall}
+}
+
+// Close releases everything the stream held: the file handle, the relay
+// follow, and the reader registration that was deferring byte removal.
+func (d *Download) Close() error {
+	d.file.Close()
+	if d.entry != nil {
+		d.store.relays.unfollow(d.File.ID)
+	}
+	return d.release()
 }
 
 // Remove deletes a finalized file: the row goes now — delisting the file and

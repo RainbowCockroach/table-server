@@ -13,12 +13,12 @@ import (
 	"github.com/RainbowCockroach/table-server/internal/store"
 )
 
-// handleDownload streams a finalized file, honoring single byte ranges so an
-// interrupted download resumes instead of restarting (conformance rule 5).
-// Downloading a still-uploading id (live relay) is checkpoint C6; until then
-// an open session answers 404 here.
+// handleDownload streams a file, honoring single byte ranges so an interrupted
+// download resumes instead of restarting (conformance rule 5). A still-uploading
+// id is served as a live relay: the full declared Content-Length up front, the
+// stream tail-following the writer (DESIGN §2).
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
-	f, file, release, err := s.store.OpenDownload(r.Context(), r.PathValue("id"))
+	d, err := s.store.OpenDownload(r.Context(), r.PathValue("id"))
 	switch {
 	case errors.Is(err, store.ErrGone):
 		writeError(w, http.StatusGone, "file is deleted")
@@ -32,11 +32,11 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() {
-		file.Close()
-		if err := release(); err != nil {
-			s.log.Error("release download", "id", f.ID, "error", err)
+		if err := d.Close(); err != nil {
+			s.log.Error("release download", "id", d.File.ID, "error", err)
 		}
 	}()
+	f := d.File
 
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("X-Checksum-SHA256", f.SHA256)
@@ -45,14 +45,12 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 
 	rng, partial, err := parseRange(r.Header.Get("Range"), f.Size)
+	if err == nil && partial && rng.start >= d.Committed() {
+		err = errRangeUncommitted
+	}
 	if err != nil {
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", f.Size))
-		writeError(w, http.StatusRequestedRangeNotSatisfiable, "range starts beyond the end of the file")
-		return
-	}
-	if _, err := file.Seek(rng.start, io.SeekStart); err != nil {
-		s.log.Error("seek download", "id", f.ID, "error", err)
-		writeError(w, http.StatusInternalServerError, "could not read file")
+		writeError(w, http.StatusRequestedRangeNotSatisfiable, err.Error())
 		return
 	}
 
@@ -67,19 +65,47 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
+
+	body := d.Reader(r.Context(), rng.start)
+	out := io.Writer(w)
+	if d.Live() {
+		// Headers and every chunk go out now: a live relay must respond
+		// immediately and serve at the writer's pace, not the response
+		// buffer's (DESIGN §2).
+		rc := http.NewResponseController(w)
+		_ = rc.Flush()
+		out = &flushWriter{w: w, rc: rc}
+	}
 	if drop, armed := s.dropAfter(r); armed && drop < rng.length {
-		if _, err := io.CopyN(w, file, drop); err != nil {
+		if _, err := io.CopyN(out, body, drop); err != nil {
 			s.log.Warn("download interrupted", "id", f.ID, "error", err)
 			return
 		}
 		s.log.Info("test fault: dropping download connection", "id", f.ID, "after_bytes", drop)
 		abortDownload(w)
 	}
-	if _, err := io.CopyN(w, file, rng.length); err != nil {
-		// The client vanished mid-stream; the status is already committed.
-		// It resumes with Range — deletion stays gated on its ack.
+	if _, err := io.CopyN(out, body, rng.length); err != nil {
+		// Client gone, uploader stalled, or session aborted; the status is
+		// already committed, so the cut connection is the answer — the client
+		// resumes with Range and deletion stays gated on its ack.
 		s.log.Warn("download interrupted", "id", f.ID, "error", err)
 	}
+}
+
+// flushWriter forwards every chunk to the client as it is written. net/http's
+// output buffer would otherwise hold the tail of a live stream while the
+// reader waits at the committed frontier.
+type flushWriter struct {
+	w  io.Writer
+	rc *http.ResponseController
+}
+
+func (f *flushWriter) Write(p []byte) (int, error) {
+	n, err := f.w.Write(p)
+	if n > 0 {
+		_ = f.rc.Flush() // a dead client surfaces on the next write
+	}
+	return n, err
 }
 
 // byteRange is the slice of the file a download request asked for.
@@ -87,7 +113,10 @@ type byteRange struct {
 	start, length int64
 }
 
-var errRangeUnsatisfiable = errors.New("range starts beyond the end of the file")
+var (
+	errRangeUnsatisfiable = errors.New("range starts beyond the end of the file")
+	errRangeUncommitted   = errors.New("range starts beyond the committed bytes")
+)
 
 // parseRange interprets a Range header against the file size. partial reports
 // whether a range was honored; anything this server does not support — other

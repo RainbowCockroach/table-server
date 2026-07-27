@@ -60,7 +60,7 @@ func TestSweepExpiredWithActiveReaderDrains(t *testing.T) {
 	f := uploadFile(t, s, data, sum)
 	expire(t, s, f.ID)
 
-	_, r, release, err := s.OpenDownload(ctx, f.ID)
+	d, err := s.OpenDownload(ctx, f.ID)
 	if err != nil {
 		t.Fatalf("open download: %v", err)
 	}
@@ -71,24 +71,23 @@ func TestSweepExpiredWithActiveReaderDrains(t *testing.T) {
 	if _, err := s.Get(ctx, f.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("expired row while draining = %v, want ErrNotFound", err)
 	}
-	if _, _, _, err := s.OpenDownload(ctx, f.ID); !errors.Is(err, ErrGone) {
+	if _, err := s.OpenDownload(ctx, f.ID); !errors.Is(err, ErrGone) {
 		t.Errorf("new download after expiry = %v, want ErrGone", err)
 	}
 
-	streamed, err := io.ReadAll(r)
+	streamed, err := io.ReadAll(d.Reader(ctx, 0))
 	if err != nil {
 		t.Fatalf("read while draining: %v", err)
 	}
 	if !bytes.Equal(streamed, data) {
 		t.Error("draining stream differs from uploaded bytes")
 	}
-	r.Close()
 
 	if _, err := os.Stat(s.storePath(f.ID)); err != nil {
 		t.Fatalf("bytes must survive until release: %v", err)
 	}
-	if err := release(); err != nil {
-		t.Fatalf("release: %v", err)
+	if err := d.Close(); err != nil {
+		t.Fatalf("close: %v", err)
 	}
 	if _, err := os.Stat(s.storePath(f.ID)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("bytes after release = %v, want removed", err)

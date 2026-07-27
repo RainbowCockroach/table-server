@@ -50,12 +50,16 @@ type Store struct {
 	db      *sql.DB
 	dir     string
 	ttl     time.Duration
+	stall   time.Duration
 	locks   keyedMutex
 	readers readerTable
+	relays  relayTable
 }
 
-// Open opens (creating if needed) the database under dir and prepares the schema.
-func Open(dir string, ttl time.Duration) (*Store, error) {
+// Open opens (creating if needed) the database under dir and prepares the
+// schema. stallTimeout is how long a live-relay reader waits for new upload
+// bytes before its stream is cut (DESIGN §2).
+func Open(dir string, ttl, stallTimeout time.Duration) (*Store, error) {
 	dsn := "file:" + filepath.Join(dir, "table.db") +
 		"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	db, err := sql.Open("sqlite", dsn)
@@ -72,8 +76,10 @@ func Open(dir string, ttl time.Duration) (*Store, error) {
 		db:      db,
 		dir:     dir,
 		ttl:     ttl,
+		stall:   stallTimeout,
 		locks:   newKeyedMutex(),
 		readers: readerTable{entries: make(map[string]*readerEntry)},
+		relays:  relayTable{entries: make(map[string]*relayEntry)},
 	}, nil
 }
 
@@ -179,6 +185,7 @@ func (s *Store) destroySession(ctx context.Context, id string) error {
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM files WHERE id = ?`, id); err != nil {
 		return err
 	}
+	s.relays.abortReaders(id)
 	if err := os.Remove(s.tmpPath(id)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}

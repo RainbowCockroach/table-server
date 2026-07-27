@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const testTTL = time.Minute
+const (
+	testTTL   = time.Minute
+	testStall = time.Minute
+)
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
@@ -25,7 +28,7 @@ func newTestStore(t *testing.T) *Store {
 			t.Fatal(err)
 		}
 	}
-	s, err := Open(dir, testTTL)
+	s, err := Open(dir, testTTL, testStall)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

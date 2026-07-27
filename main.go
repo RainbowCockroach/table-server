@@ -43,7 +43,7 @@ func run(args []string) error {
 		return err
 	}
 
-	st, err := store.Open(cfg.dataDir, cfg.ttl)
+	st, err := store.Open(cfg.dataDir, cfg.ttl, cfg.stallTimeout)
 	if err != nil {
 		return err
 	}
@@ -75,6 +75,7 @@ func run(args []string) error {
 		"data_dir", cfg.dataDir,
 		"ttl", cfg.ttl.String(),
 		"sweep_interval", cfg.sweepInterval.String(),
+		"stall_timeout", cfg.stallTimeout.String(),
 		"max_file_size", cfg.maxFileSize,
 		"test_faults", cfg.testFaults,
 	)

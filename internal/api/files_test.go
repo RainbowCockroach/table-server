@@ -202,16 +202,14 @@ func TestManualDelete(t *testing.T) {
 	}
 }
 
-// Until live relay (C6), a still-uploading id is downloadable nowhere on
-// /files/{id}: no download, no ack, no manual delete.
-func TestFileEndpointsIgnoreUploadingSession(t *testing.T) {
+// A still-uploading id downloads via live relay, but ack and manual delete
+// stay 404: an ack needs a finalized file (DESIGN §2), and a session is
+// aborted through DELETE /uploads/{id}, not /files/{id}.
+func TestAckAndDeleteIgnoreUploadingSession(t *testing.T) {
 	s := newTestServer(t)
 	data := randomBytes(t, 2048)
 	id := createSession(t, s, "open.bin", len(data), sha256Hex(data))
 
-	if rec := get(t, s, id, nil); rec.Code != http.StatusNotFound {
-		t.Errorf("download uploading = %d, want 404", rec.Code)
-	}
 	if rec := ack(t, s, id, sha256Hex(data)); rec.Code != http.StatusNotFound {
 		t.Errorf("ack uploading = %d, want 404", rec.Code)
 	}
