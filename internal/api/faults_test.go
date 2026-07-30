@@ -29,7 +29,7 @@ func TestFaultDownloadDrop(t *testing.T) {
 	id := uploadFile(t, s, "drop_dl.bin", data)
 	const drop = 20000
 
-	req, err := http.NewRequest(http.MethodGet, ts.URL+prefix+"/files/"+id, nil)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/files/"+id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestFaultUploadDrop(t *testing.T) {
 	id := createSession(t, s, "drop_ul.bin", len(data), sum)
 	const drop = 20000
 
-	req, err := http.NewRequest(http.MethodPatch, ts.URL+prefix+"/uploads/"+id, bytes.NewReader(data))
+	req, err := http.NewRequest(http.MethodPatch, ts.URL+"/uploads/"+id, bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestFaultUploadDrop(t *testing.T) {
 		t.Fatalf("PATCH answered %d, want an abrupt close", resp.StatusCode)
 	}
 
-	rec := request(t, s, http.MethodHead, prefix+"/uploads/"+id, nil, nil)
+	rec := request(t, s, http.MethodHead, "/uploads/"+id, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("HEAD after drop = %d, want 200", rec.Code)
 	}
@@ -116,7 +116,7 @@ func TestFaultHeaderIgnoredWhenDisabled(t *testing.T) {
 	sum := sha256Hex(data)
 
 	id := createSession(t, s, "ignored_ul.bin", len(data), sum)
-	rec := request(t, s, http.MethodPatch, prefix+"/uploads/"+id, data, map[string]string{
+	rec := request(t, s, http.MethodPatch, "/uploads/"+id, data, map[string]string{
 		"Upload-Offset": "0",
 		"Content-Type":  "application/offset+octet-stream",
 		dropAfterHeader: "100",

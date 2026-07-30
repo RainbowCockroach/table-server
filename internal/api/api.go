@@ -1,6 +1,6 @@
 // Package api is the HTTP layer: routing, the bearer-key gate, and the
-// handlers behind /api/v1. The wire contract it implements is openapi.yaml —
-// that file is authoritative for status codes, headers, and schemas.
+// handlers. The wire contract it implements is openapi.yaml — that file is
+// authoritative for status codes, headers, and schemas.
 package api
 
 import (
@@ -11,8 +11,6 @@ import (
 
 	"github.com/RainbowCockroach/table-server/internal/store"
 )
-
-const prefix = "/api/v1"
 
 // Config is the subset of server configuration the HTTP layer needs.
 type Config struct {
@@ -48,14 +46,14 @@ func New(cfg Config, st *store.Store, logger *slog.Logger) *Server {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+prefix+"/uploads", s.handleCreateUpload)
-	mux.HandleFunc("HEAD "+prefix+"/uploads/{id}", s.handleUploadOffset)
-	mux.HandleFunc("PATCH "+prefix+"/uploads/{id}", s.handleAppendUpload)
-	mux.HandleFunc("DELETE "+prefix+"/uploads/{id}", s.handleAbortUpload)
-	mux.HandleFunc("GET "+prefix+"/files", s.handleListFiles)
-	mux.HandleFunc("GET "+prefix+"/files/{id}", s.handleDownload)
-	mux.HandleFunc("DELETE "+prefix+"/files/{id}", s.handleDeleteFile)
-	mux.HandleFunc("POST "+prefix+"/files/{id}/ack", s.handleAck)
+	mux.HandleFunc("POST /uploads", s.handleCreateUpload)
+	mux.HandleFunc("HEAD /uploads/{id}", s.handleUploadOffset)
+	mux.HandleFunc("PATCH /uploads/{id}", s.handleAppendUpload)
+	mux.HandleFunc("DELETE /uploads/{id}", s.handleAbortUpload)
+	mux.HandleFunc("GET /files", s.handleListFiles)
+	mux.HandleFunc("GET /files/{id}", s.handleDownload)
+	mux.HandleFunc("DELETE /files/{id}", s.handleDeleteFile)
+	mux.HandleFunc("POST /files/{id}/ack", s.handleAck)
 	// Unknown paths answer in the contract's error shape, not net/http's plain text.
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint")

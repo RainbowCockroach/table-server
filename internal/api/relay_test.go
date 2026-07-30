@@ -21,7 +21,7 @@ func newLiveServer(t *testing.T) (*Server, *httptest.Server) {
 
 func liveGet(t *testing.T, ts *httptest.Server, id string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, ts.URL+prefix+"/files/"+id, nil)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/files/"+id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestLiveRelayDownload(t *testing.T) {
 		t.Error("committed half differs from uploaded bytes")
 	}
 	// The stream delivered the committed half while the session is still open.
-	if rec := request(t, s, http.MethodHead, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusOK {
+	if rec := request(t, s, http.MethodHead, "/uploads/"+id, nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("session gone while the live download waits: %d", rec.Code)
 	}
 
@@ -137,7 +137,7 @@ func TestLiveRelayAbortCutsDownload(t *testing.T) {
 		t.Fatalf("read committed half: %v", err)
 	}
 
-	if rec := request(t, s, http.MethodDelete, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNoContent {
+	if rec := request(t, s, http.MethodDelete, "/uploads/"+id, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("abort = %d, want 204", rec.Code)
 	}
 	if _, err := io.ReadAll(resp.Body); err == nil {

@@ -116,7 +116,7 @@ func TestThrottleSource(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			r := httptest.NewRequest(http.MethodGet, prefix+"/files", nil)
+			r := httptest.NewRequest(http.MethodGet, "/files", nil)
 			r.RemoteAddr = tc.remoteAddr
 			if tc.forwarded != "" {
 				r.Header.Set("X-Forwarded-For", tc.forwarded)
@@ -145,7 +145,7 @@ func TestAuthThrottleAppliesToFailuresOnly(t *testing.T) {
 
 	start := time.Now()
 	for range 3 {
-		if rec := do(t, s, http.MethodGet, prefix+"/files", "wrong"); rec.Code != http.StatusUnauthorized {
+		if rec := do(t, s, http.MethodGet, "/files", "wrong"); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("status = %d, want 401", rec.Code)
 		}
 	}
@@ -155,7 +155,7 @@ func TestAuthThrottleAppliesToFailuresOnly(t *testing.T) {
 	}
 
 	start = time.Now()
-	if rec := do(t, s, http.MethodGet, prefix+"/files", testKey); rec.Code != http.StatusOK {
+	if rec := do(t, s, http.MethodGet, "/files", testKey); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	if elapsed := time.Since(start); elapsed > 40*time.Millisecond {
@@ -169,5 +169,5 @@ func TestAuthThrottleAppliesToFailuresOnly(t *testing.T) {
 // throttleSourceOf is the source string httptest requests are attributed to.
 func throttleSourceOf(t *testing.T) string {
 	t.Helper()
-	return throttleSource(httptest.NewRequest(http.MethodGet, prefix+"/files", nil))
+	return throttleSource(httptest.NewRequest(http.MethodGet, "/files", nil))
 }

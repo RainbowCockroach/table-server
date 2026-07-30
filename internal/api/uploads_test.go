@@ -44,7 +44,7 @@ func request(t *testing.T, s *Server, method, path string, body []byte, headers 
 func createSession(t *testing.T, s *Server, name string, size int, sum string) string {
 	t.Helper()
 	body := fmt.Sprintf(`{"name":%q,"size":%d,"sha256":%q}`, name, size, sum)
-	rec := request(t, s, http.MethodPost, prefix+"/uploads", []byte(body), nil)
+	rec := request(t, s, http.MethodPost, "/uploads", []byte(body), nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create session = %d (%s), want 201", rec.Code, rec.Body)
 	}
@@ -62,7 +62,7 @@ func createSession(t *testing.T, s *Server, name string, size int, sum string) s
 
 func patch(t *testing.T, s *Server, id string, offset int, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
-	return request(t, s, http.MethodPatch, prefix+"/uploads/"+id, body, map[string]string{
+	return request(t, s, http.MethodPatch, "/uploads/"+id, body, map[string]string{
 		"Upload-Offset": strconv.Itoa(offset),
 		"Content-Type":  "application/offset+octet-stream",
 	})
@@ -70,7 +70,7 @@ func patch(t *testing.T, s *Server, id string, offset int, body []byte) *httptes
 
 func listFiles(t *testing.T, s *Server) []fileView {
 	t.Helper()
-	rec := do(t, s, http.MethodGet, prefix+"/files", testKey)
+	rec := do(t, s, http.MethodGet, "/files", testKey)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list = %d, want 200", rec.Code)
 	}
@@ -122,7 +122,7 @@ func TestUploadSinglePatchFinalizes(t *testing.T) {
 	}
 
 	// The session is gone even though the file remains.
-	if rec := request(t, s, http.MethodHead, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodHead, "/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("HEAD after finalize = %d, want 404", rec.Code)
 	}
 }
@@ -145,7 +145,7 @@ func TestUploadResumeFromCommittedOffset(t *testing.T) {
 		t.Errorf("Upload-Offset after first half = %q, want %d", got, half)
 	}
 
-	rec = request(t, s, http.MethodHead, prefix+"/uploads/"+id, nil, nil)
+	rec = request(t, s, http.MethodHead, "/uploads/"+id, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("HEAD = %d, want 200", rec.Code)
 	}
@@ -182,7 +182,7 @@ func TestUploadOffsetHeaderMalformed(t *testing.T) {
 		if offset != "" {
 			headers["Upload-Offset"] = offset
 		}
-		rec := request(t, s, http.MethodPatch, prefix+"/uploads/"+id, data, headers)
+		rec := request(t, s, http.MethodPatch, "/uploads/"+id, data, headers)
 		if rec.Code != http.StatusConflict {
 			t.Errorf("Upload-Offset %q = %d, want 409", offset, rec.Code)
 		}
@@ -203,7 +203,7 @@ func TestUploadHashMismatchDestroysSession(t *testing.T) {
 	if rec := patch(t, s, id, 0, data); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("finalize with wrong declared hash = %d (%s), want 422", rec.Code, rec.Body)
 	}
-	if rec := request(t, s, http.MethodHead, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodHead, "/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("HEAD after rejection = %d, want 404", rec.Code)
 	}
 	if f, ok := findFile(t, s, id); ok {
@@ -233,10 +233,10 @@ func TestAbortUpload(t *testing.T) {
 	if rec := patch(t, s, id, 0, data[:100]); rec.Code != http.StatusNoContent {
 		t.Fatalf("partial PATCH = %d, want 204", rec.Code)
 	}
-	if rec := request(t, s, http.MethodDelete, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNoContent {
+	if rec := request(t, s, http.MethodDelete, "/uploads/"+id, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("abort = %d, want 204", rec.Code)
 	}
-	if rec := request(t, s, http.MethodDelete, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodDelete, "/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("second abort = %d, want 404", rec.Code)
 	}
 	if _, ok := findFile(t, s, id); ok {
@@ -266,7 +266,7 @@ func TestCreateUploadValidation(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := request(t, s, http.MethodPost, prefix+"/uploads", []byte(tc.body), nil)
+			rec := request(t, s, http.MethodPost, "/uploads", []byte(tc.body), nil)
 			if rec.Code != tc.want {
 				t.Errorf("status = %d (%s), want %d", rec.Code, rec.Body, tc.want)
 			}
@@ -278,13 +278,13 @@ func TestUnknownSession(t *testing.T) {
 	s := newTestServer(t)
 	const id = "11111111-2222-4333-8444-555555555555"
 
-	if rec := request(t, s, http.MethodHead, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodHead, "/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("HEAD unknown = %d, want 404", rec.Code)
 	}
 	if rec := patch(t, s, id, 0, []byte("x")); rec.Code != http.StatusNotFound {
 		t.Errorf("PATCH unknown = %d, want 404", rec.Code)
 	}
-	if rec := request(t, s, http.MethodDelete, prefix+"/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodDelete, "/uploads/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("DELETE unknown = %d, want 404", rec.Code)
 	}
 }

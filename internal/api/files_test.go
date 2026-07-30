@@ -20,12 +20,12 @@ func uploadFile(t *testing.T, s *Server, name string, data []byte) string {
 
 func get(t *testing.T, s *Server, id string, headers map[string]string) *httptest.ResponseRecorder {
 	t.Helper()
-	return request(t, s, http.MethodGet, prefix+"/files/"+id, nil, headers)
+	return request(t, s, http.MethodGet, "/files/"+id, nil, headers)
 }
 
 func ack(t *testing.T, s *Server, id, sum string) *httptest.ResponseRecorder {
 	t.Helper()
-	return request(t, s, http.MethodPost, prefix+"/files/"+id+"/ack",
+	return request(t, s, http.MethodPost, "/files/"+id+"/ack",
 		[]byte(fmt.Sprintf(`{"sha256":%q}`, sum)), nil)
 }
 
@@ -173,7 +173,7 @@ func TestAckMalformedBodyKeepsFile(t *testing.T) {
 	id := uploadFile(t, s, "kept.bin", data)
 
 	for _, body := range []string{"", "not json", `{"sha256":"short"}`, `{}`} {
-		rec := request(t, s, http.MethodPost, prefix+"/files/"+id+"/ack", []byte(body), nil)
+		rec := request(t, s, http.MethodPost, "/files/"+id+"/ack", []byte(body), nil)
 		if rec.Code != http.StatusConflict {
 			t.Errorf("ack body %q = %d, want 409", body, rec.Code)
 		}
@@ -188,10 +188,10 @@ func TestManualDelete(t *testing.T) {
 	data := randomBytes(t, 1024)
 	id := uploadFile(t, s, "doomed.bin", data)
 
-	if rec := request(t, s, http.MethodDelete, prefix+"/files/"+id, nil, nil); rec.Code != http.StatusNoContent {
+	if rec := request(t, s, http.MethodDelete, "/files/"+id, nil, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d, want 204", rec.Code)
 	}
-	if rec := request(t, s, http.MethodDelete, prefix+"/files/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodDelete, "/files/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("second delete = %d, want 404", rec.Code)
 	}
 	if rec := get(t, s, id, nil); rec.Code != http.StatusNotFound {
@@ -213,7 +213,7 @@ func TestAckAndDeleteIgnoreUploadingSession(t *testing.T) {
 	if rec := ack(t, s, id, sha256Hex(data)); rec.Code != http.StatusNotFound {
 		t.Errorf("ack uploading = %d, want 404", rec.Code)
 	}
-	if rec := request(t, s, http.MethodDelete, prefix+"/files/"+id, nil, nil); rec.Code != http.StatusNotFound {
+	if rec := request(t, s, http.MethodDelete, "/files/"+id, nil, nil); rec.Code != http.StatusNotFound {
 		t.Errorf("delete uploading = %d, want 404", rec.Code)
 	}
 	if _, ok := findFile(t, s, id); !ok {

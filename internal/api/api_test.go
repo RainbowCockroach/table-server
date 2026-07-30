@@ -72,7 +72,7 @@ func TestAuth(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, prefix+"/files", nil)
+			req := httptest.NewRequest(http.MethodGet, "/files", nil)
 			if tc.setHeader {
 				req.Header.Set("Authorization", tc.authHeader)
 			}
@@ -95,10 +95,10 @@ func TestAuth(t *testing.T) {
 func TestAuthGatesUnknownPaths(t *testing.T) {
 	s := newTestServer(t)
 
-	if rec := do(t, s, http.MethodGet, "/api/v1/nope", ""); rec.Code != http.StatusUnauthorized {
+	if rec := do(t, s, http.MethodGet, "/nope", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("unknown path without key = %d, want 401", rec.Code)
 	}
-	if rec := do(t, s, http.MethodGet, "/api/v1/nope", testKey); rec.Code != http.StatusNotFound {
+	if rec := do(t, s, http.MethodGet, "/nope", testKey); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown path with key = %d, want 404", rec.Code)
 	}
 }
@@ -106,7 +106,7 @@ func TestAuthGatesUnknownPaths(t *testing.T) {
 // An empty listing must still be a JSON array — never null.
 func TestListFilesEmpty(t *testing.T) {
 	s := newTestServer(t)
-	rec := do(t, s, http.MethodGet, prefix+"/files", testKey)
+	rec := do(t, s, http.MethodGet, "/files", testKey)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -131,7 +131,7 @@ func TestListFilesEmpty(t *testing.T) {
 // Errors use the contract's shape: {"error": "..."}.
 func TestErrorShape(t *testing.T) {
 	s := newTestServer(t)
-	rec := do(t, s, http.MethodGet, "/api/v1/nope", testKey)
+	rec := do(t, s, http.MethodGet, "/nope", testKey)
 
 	var payload map[string]string
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {

@@ -79,6 +79,11 @@ whatever service manager and reverse proxy you already run. It needs:
 - No inbound access of its own: it listens on localhost and expects TLS to be
   terminated in front of it.
 
+Endpoints are served at the host root (`/files`, `/uploads`) with no version or
+`/api` prefix, so give the server its own hostname rather than mounting it under
+a subpath — clients build request paths from the host URL alone and do not strip
+a base path.
+
 Two proxy settings matter, whichever proxy you use. Response buffering must be
 off (in Caddy, `flush_interval -1`) or live-relay downloads sit in the proxy's
 buffer instead of streaming; and the request body limit must be at or above
